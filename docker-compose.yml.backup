@@ -1,0 +1,194 @@
+version: '3.8'
+
+services:
+  # API Gateway
+  api_gateway:
+    build: ./api_gateway
+    container_name: ml_api_gateway
+    ports:
+      - "8000:8000"
+    depends_on:
+      - ml_inference
+    networks:
+      - ml_network
+    restart: unless-stopped
+
+  # ML Inference Service
+  ml_inference:
+    build: ./ml_inference
+    container_name: ml_inference
+    ports:
+      - "8001:8001"
+    networks:
+      - ml_network
+    restart: unless-stopped
+
+  # Data Storage Service
+  data_storage:
+    build: ./data_storage
+    container_name: ml_data_storage
+    ports:
+      - "8002:8002"
+    networks:
+      - ml_network
+    restart: unless-stopped
+
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15
+    container_name: ml_postgres
+    environment:
+      POSTGRES_DB: ml_database
+      POSTGRES_USER: ml_user
+      POSTGRES_PASSWORD: ml_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - ml_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ml_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis
+  redis:
+    image: redis:7-alpine
+    container_name: ml_redis
+    ports:
+      - "6379:6379"
+    networks:
+      - ml_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Prometheus
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: ml_prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    networks:
+      - ml_network
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+
+  # Grafana
+  grafana:
+    image: grafana/grafana:latest
+    container_name: ml_grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_INSTALL_PLUGINS: grafana-piechart-panel
+    volumes:
+      - grafana_data:/var/lib/grafana
+    networks:
+      - ml_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+volumes:
+  postgres_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  ml_network:
+    driver: bridge
+
+  # Training Service (Celery Worker)
+  training_service:
+    build: ./training_service
+    container_name: ml_training
+    ports:
+      - "8003:8003"
+    environment:
+      - CELERY_BROKER_URL=redis://ml_redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://ml_redis:6379/0
+    depends_on:
+      - redis
+      - data_storage
+      - ml_inference
+    networks:
+      - ml_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Celery Beat (Scheduler)
+  celery_beat:
+    build: ./training_service
+    container_name: ml_celery_beat
+    command: celery -A app.tasks beat --loglevel=info
+    environment:
+      - CELERY_BROKER_URL=redis://ml_redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://ml_redis:6379/0
+    depends_on:
+      - redis
+      - training_service
+    networks:
+      - ml_network
+    restart: unless-stopped
+
+  # Training Service (Celery Worker)
+  training_service:
+    build: ./training_service
+    container_name: ml_training
+    ports:
+      - "8003:8003"
+    environment:
+      - CELERY_BROKER_URL=redis://ml_redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://ml_redis:6379/0
+    depends_on:
+      - redis
+      - data_storage
+      - ml_inference
+    networks:
+      - ml_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Celery Beat (Scheduler)
+  celery_beat:
+    build: ./training_service
+    container_name: ml_celery_beat
+    command: celery -A app.tasks beat --loglevel=info
+    environment:
+      - CELERY_BROKER_URL=redis://ml_redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://ml_redis:6379/0
+    depends_on:
+      - redis
+      - training_service
+    networks:
+      - ml_network
+    restart: unless-stopped

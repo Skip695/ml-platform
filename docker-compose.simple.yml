@@ -1,0 +1,85 @@
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15
+    container_name: ml_postgres
+    environment:
+      POSTGRES_DB: ml_database
+      POSTGRES_USER: ml_user
+      POSTGRES_PASSWORD: ml_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - ml_network
+
+  # Redis
+  redis:
+    image: redis:7-alpine
+    container_name: ml_redis
+    ports:
+      - "6379:6379"
+    networks:
+      - ml_network
+
+  # Data Storage Service
+  data_storage:
+    build: ./data_storage
+    container_name: ml_data_storage
+    ports:
+      - "8002:8002"
+    networks:
+      - ml_network
+
+  # ML Inference Service
+  ml_inference:
+    build: ./ml_inference
+    container_name: ml_inference
+    ports:
+      - "8001:8001"
+    networks:
+      - ml_network
+
+  # API Gateway
+  api_gateway:
+    build: ./api_gateway
+    container_name: ml_api_gateway
+    ports:
+      - "8000:8000"
+    depends_on:
+      - ml_inference
+      - data_storage
+    networks:
+      - ml_network
+
+  # Prometheus
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: ml_prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+    networks:
+      - ml_network
+
+  # Grafana
+  grafana:
+    image: grafana/grafana:latest
+    container_name: ml_grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+    networks:
+      - ml_network
+
+volumes:
+  postgres_data:
+  grafana_data:
+
+networks:
+  ml_network:
